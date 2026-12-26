@@ -1,0 +1,52 @@
+name: autorelease
+
+# Once a day, moves main forward to the autorelease branch and publishes, when there is anything new on
+# it. To queue a release: git push origin HEAD:autorelease
+
+on:
+  schedule:
+    # Off the hour, when scheduled runs are delayed the most.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+# Never stopped between moving main and publishing it.
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions:
+  # To push main.
+  contents: write
+  # To start the publish workflow.
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          # All of every branch, to compare them.
+          fetch-depth: 0
+
+      - name: Move main to autorelease
+        id: move
+        run: |
+          if ! git rev-parse --quiet --verify origin/autorelease; then
+            echo "There is no autorelease branch."
+          elif git merge-base --is-ancestor origin/autorelease origin/main; then
+            echo "Nothing new."
+          else
+            # Refused when main has commits that autorelease does not.
+            git push origin origin/autorelease:refs/heads/main
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Started here, since a push made with the built-in token starts no workflow.
+      - name: Publish
+        if: ${{ steps.move.outputs.moved == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish.yml --ref main
